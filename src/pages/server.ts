@@ -57,6 +57,8 @@ export class PageRequests {
   readonly #host: PageServerHost;
   readonly #owners = new Map<string, string>();
   readonly #sockets = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: MAX_SOCKET_MESSAGE, clientTracking: false });
+  #sso?: { botId: string; token: string; secret: string };
+  #ssoPending?: Promise<{ botId: string; token: string; secret: string } | undefined>;
 
   constructor(host: PageServerHost) {
     this.#host = host;
@@ -64,6 +66,45 @@ export class PageRequests {
 
   forget(bot: string): void {
     for (const [token, owner] of this.#owners) if (owner === bot) this.#owners.delete(token);
+    if (this.#sso?.botId === bot) this.#sso = undefined;
+  }
+
+  #trustedProxy(request: IncomingMessage): boolean {
+    const expected = process.env.POTS_TRUSTED_PROXY_USER?.trim();
+    if (!expected) return false;
+    const raw = request.headers["remote-user"];
+    const actual = (Array.isArray(raw) ? raw[0] : raw)?.trim();
+    return actual === expected;
+  }
+
+  async #ssoChat(): Promise<{ botId: string; token: string; secret: string } | undefined> {
+    const existing = this.#sso;
+    if (existing) {
+      for (const bot of this.#host.bots()) {
+        if (bot.id !== existing.botId) continue;
+        const view = await bot.chat.view(existing.token, existing.secret);
+        if (view && view.state === "started" && view.mine) return existing;
+      }
+      this.#sso = undefined;
+    }
+    if (this.#ssoPending) return this.#ssoPending;
+    this.#ssoPending = (async () => {
+      for (const bot of this.#host.bots()) {
+        try {
+          const made = await bot.chat.create({ local: false, lan: false });
+          const started = await bot.chat.start(made.token, undefined);
+          if (started.ok) {
+            this.#sso = { botId: bot.id, token: made.token, secret: started.secret };
+            return this.#sso;
+          }
+        } catch {
+        }
+      }
+      return undefined;
+    })().finally(() => {
+      this.#ssoPending = undefined;
+    });
+    return this.#ssoPending;
   }
 
   readonly handle = (request: IncomingMessage, response: ServerResponse): void => {
@@ -110,6 +151,10 @@ export class PageRequests {
     const query = queryAt >= 0 ? raw.slice(queryAt) : "";
     const method = request.method ?? "GET";
 
+    if ((path === "/" || path === "") && (method === "GET" || method === "HEAD") && this.#trustedProxy(request)) {
+      const sso = await this.#ssoChat();
+      if (sso) return redirect(response, `/c/${sso.token}/`, 302);
+    }
     const page = PAGE_PATH.exec(path);
     if (page) {
       const [, token, rest] = page;
@@ -453,7 +498,9 @@ export class PageRequests {
     if (rest === undefined) return redirectToFolder(response, method, token, query);
     for (const [name, value] of Object.entries(setupHeaders())) response.setHeader(name, value);
     const bot = await this.#owner(token, async (each) => (await each.chat.view(token)) !== undefined);
-    const secret = cookie(request, CHAT_COOKIE);
+    const trusted = this.#trustedProxy(request);
+    const ssoMatch = trusted && this.#sso?.token === token ? this.#sso : undefined;
+    const secret = ssoMatch?.secret ?? cookie(request, CHAT_COOKIE);
     const stopped = bot ? undefined : this.#host.stoppedChats?.()?.find(token, secret);
     const view = bot ? await bot.chat.view(token, secret) : stopped?.view;
     const name = bot?.botName ?? stopped?.name ?? "";
@@ -462,6 +509,9 @@ export class PageRequests {
     const refusedHere = view !== undefined && !this.#inScope(request, scope, lan);
     if (rest === "/") {
       if (method !== "GET" && method !== "HEAD") return text(response, 405, "Use GET.");
+      if (trusted && (!view || (view.state !== "open" && view.state !== "started") || (view.state === "started" && !view.mine))) {
+        return redirect(response, "/", 302);
+      }
       if (!view || (refusedHere && scope !== "local")) return html(response, 404, renderChatEnded("missing", lang));
       if (refusedHere) return html(response, 403, renderChatEnded("local", lang));
       if (view.state === "open" || view.state === "started") {
