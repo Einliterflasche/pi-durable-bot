@@ -241,7 +241,7 @@ export async function runGateway(): Promise<void> {
   if (stopping) return;
   void windows?.lock.start().catch((error: unknown) => log("could not take up the last gateway's relock", { error: String(error) }));
   timer = setInterval(() => void rescan(), SCAN_MS);
-  releases.start();
+  if (process.env.POTS_DISABLE_UPDATE_CHECK !== "1") releases.start();
   setupStore = await openSetupStore({ home: POTS_HOME, botsDir: BOTS_DIR, secretsDir: SECRETS_DIR, models, print: log, startBot: startNow, chatLink: async (id, address, replaces) => running.get(id)?.bot.setupChat(address, replaces) }).catch((error: unknown) => {
     log("setup pages failed", { error: String(error) });
     return undefined;
