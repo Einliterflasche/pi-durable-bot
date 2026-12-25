@@ -634,11 +634,12 @@ export function childrenExtension(host: ChildrenHost): ChildrenTools {
         if (!args.title?.trim() || !args.brief?.trim()) return text("start needs a title and a brief.");
         const place = args.place?.trim() || (caller ? caller.place : host.place());
         const at = !place ? undefined : caller ? (caller.place === place ? caller.at : undefined) : host.at(place);
-        const chosen = args.model?.trim() || caller?.model;
+        const chosen = args.model?.trim() || caller?.model || process.env.POTS_DEFAULT_CHILD_MODEL?.trim() || undefined;
         const found = chosen === undefined ? { model: host.mainModel() } : await host.childModel(chosen);
         if ("refused" in found) return text(`Not started: ${found.refused}`);
         const { model } = found;
-        const thinkingLevel = args.thinking ?? DEFAULT_CHILD_THINKING;
+        const defaultThinking = process.env.POTS_DEFAULT_CHILD_THINKING?.trim();
+        const thinkingLevel = args.thinking ?? THINKING_LEVELS.find((level) => level === defaultThinking) ?? DEFAULT_CHILD_THINKING;
         const title = args.title!.trim();
         if (caller) await host.beforeStart?.(caller.id);
         const started = await api.commit(
