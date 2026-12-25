@@ -1098,9 +1098,12 @@ export class Agent {
     const start = this.#startChild;
     const check = this.#childModel;
     if (!start || !check) throw new Error("the agent is still starting");
-    const chosen = choice.model ?? undefined;
-    const model = chosen === undefined ? this.#model : await check(chosen).then((found) => ("refused" in found ? found : found.model));
-    const thinking = (choice.thinking ?? DEFAULT_CHILD_THINKING) as Thinking;
+    const chosen = choice.model ?? process.env.POTS_DEFAULT_CHILD_MODEL?.trim() ?? undefined;
+    const found = chosen === undefined ? this.#model : await check(chosen);
+    if ("refused" in found) return found;
+    const model = "model" in found ? found.model : found;
+    const defaultThinking = process.env.POTS_DEFAULT_CHILD_THINKING?.trim();
+    const thinking = (choice.thinking ?? THINKING_LEVELS.find((l) => l === defaultThinking) ?? DEFAULT_CHILD_THINKING) as Thinking;
     const started = await this.#root.commit(
       (tx) => start(tx, { title: routine, brief, from: `routine ${routine}`, routine, ...(chosen === undefined ? {} : { chosen }), model, thinking }, Date.now()),
       context,
