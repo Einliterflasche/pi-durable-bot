@@ -81,7 +81,7 @@ body {
 
 #app.chat {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto;
   grid-template-columns: minmax(0, 1fr);
   min-height: 0;
   height: 100dvh;
@@ -93,138 +93,185 @@ body {
   --gap: 20px;
 }
 
-/* Slim, quiet top bar */
-.chat header {
-  z-index: 2;
-  background: var(--ground);
-  padding-inline: max(var(--gap), env(safe-area-inset-left)) max(var(--gap), env(safe-area-inset-right));
-  padding-block: calc(10px + env(safe-area-inset-top)) 10px;
-  border-bottom: 1px solid var(--hair);
+/* Cute character perched horizontally centered at top of chat */
+.mascot-stage {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 8;
+  display: flex;
+  justify-content: center;
+  padding-top: calc(10px + env(safe-area-inset-top));
+  padding-bottom: 14px;
+  background: linear-gradient(to bottom, var(--ground) 58%, transparent);
+  pointer-events: none;
 }
 
-.chat header > * {
-  margin-inline: auto;
-  width: min(100%, var(--column));
+.mascot {
+  width: 46px;
+  height: 46px;
+  pointer-events: auto;
+  cursor: pointer;
+  user-select: none;
 }
 
-.identity {
+.mascot .actor:not(.is-logo) svg {
+  transform: scale(1.25);
+  filter: drop-shadow(0 0 0.75px rgba(31, 28, 24, 0.32)) drop-shadow(0 6px 10px rgba(31, 28, 24, 0.14));
+}
+
+.mascot .actor.is-thinking .pose {
+  animation: sway 1.5s ease-in-out infinite;
+}
+
+.mascot .p-eye ellipse {
+  fill: #24211d;
+}
+
+.mascot .p-arc {
+  stroke: #24211d;
+}
+
+@media (prefers-color-scheme: dark) {
+  .mascot .actor:not(.is-logo) svg {
+    filter: drop-shadow(0 0 0.75px rgba(0, 0, 0, 0.45)) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.42));
+  }
+}
+
+/* Floating left-centered Tasks button & expandable card dock */
+.tasks-dock {
+  position: fixed;
+  left: max(18px, env(safe-area-inset-left));
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 21;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 32px;
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-}
-
-.chat h1 {
-  font-size: 0.98rem;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex: none;
-  background: var(--good);
-  transition: background 0.2s ease;
-}
-
-.status-dot[data-kind="working"] {
-  background: var(--accent-brand);
-  animation: pulse-dot 1.6s ease-in-out infinite;
-}
-
-.status-dot[data-kind="waiting"],
-.status-dot[data-kind="held"] {
-  background: var(--amber);
-}
-
-.status-dot[data-kind="stopped"] {
-  background: var(--bad);
-}
-
-.status-dot[data-kind="off"],
-.status-dot[data-kind="loading"] {
-  background: var(--faint);
-}
-
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
 }
 
 .tasks-pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 999px;
-  border: 1px solid var(--hair);
-  background: transparent;
-  color: var(--muted);
-  font: 500 0.84rem/1 var(--sans);
+  gap: 10px;
+  min-height: 48px;
+  padding: 8px 18px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: 550 0.92rem/1 var(--sans);
+  box-shadow: 0 6px 20px -6px rgba(25, 22, 18, 0.16), 0 1px 3px rgba(25, 22, 18, 0.08);
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  transition: transform 0.14s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tasks-pill[hidden] {
+  display: none;
 }
 
 .tasks-pill:hover {
   background: var(--surface-2);
-  border-color: var(--border);
-  color: var(--text);
+  transform: translateY(-1px);
+  box-shadow: 0 10px 26px -8px rgba(25, 22, 18, 0.22), 0 2px 5px rgba(25, 22, 18, 0.1);
+}
+
+.tasks-pill:active {
+  transform: scale(0.96);
+  box-shadow: 0 2px 8px -2px rgba(25, 22, 18, 0.16);
 }
 
 .tasks-pill.active {
-  background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent-brand) 32%, transparent);
-  color: var(--text);
+  padding-left: 10px;
+  border-color: color-mix(in srgb, var(--accent-brand) 42%, var(--border));
 }
 
-.pill-dot {
-  width: 6px;
-  height: 6px;
+.tasks-idle-icon {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+.tasks-idle-icon .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.tasks-stack {
+  display: inline-flex;
+  align-items: center;
+}
+
+.tasks-stack[hidden],
+.tasks-idle-icon[hidden] {
+  display: none;
+}
+
+.task-avatar {
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
-  background: var(--accent-brand);
-  animation: pulse-dot 1.4s ease-in-out infinite;
-}
-
-.tasks-count {
-  font-variant-numeric: tabular-nums;
-  font-size: 0.78rem;
-  font-weight: 600;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
   color: var(--accent-brand);
+  border: 2px solid var(--surface);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-brand) 34%, transparent);
+  animation: pulse-ring 1.8s ease-in-out infinite;
 }
 
-.details:empty,
+.task-avatar + .task-avatar {
+  margin-left: -8px;
+}
+
+.task-avatar .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.task-avatar.more {
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--border);
+  animation: none;
+}
+
+.tasks-label {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Floating error/status alerts (completely hidden when empty) */
+.alerts {
+  position: fixed;
+  top: calc(66px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9;
+  width: min(calc(100% - 32px), 520px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.alerts > * {
+  pointer-events: auto;
+}
+
 .info:empty {
   display: none;
 }
 
-.info > *,
-.details > [role="alert"]:not(:empty) {
-  margin-top: 8px;
-}
-
 .banner {
   background: var(--warm);
-  border: 1px solid var(--hair);
-  border-radius: 10px;
-  padding: 8px 12px;
-  font-size: 0.86rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 9px 13px;
+  font-size: 0.85rem;
   color: var(--text);
+  box-shadow: var(--small);
 }
 
 /* Open, spacious conversation canvas */
@@ -238,21 +285,21 @@ body {
 
 .column {
   margin-inline: auto;
-  padding: 28px var(--gap) 32px;
+  padding: calc(74px + env(safe-area-inset-top)) var(--gap) 28px;
   width: min(100%, var(--column) + 2 * var(--gap));
 }
 
 .log {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 16px;
   min-width: 0;
 }
 
 .log article {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
   min-width: 0;
   align-items: flex-start;
 }
@@ -261,28 +308,27 @@ body {
   align-items: flex-end;
 }
 
-/* Assistant replies: open prose on paper canvas (no claustrophobic box) */
+/* Assistant replies: clean warm paper bubble with symmetric top/bottom padding */
 .bot .bubble {
-  background: transparent;
-  box-shadow: none;
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  max-width: 100%;
-  width: 100%;
-  font-size: 0.98rem;
-  line-height: 1.68;
+  background: var(--surface);
+  border: 1px solid var(--hair);
+  border-radius: 18px;
+  box-shadow: var(--small);
+  padding: 12px 16px;
+  max-width: min(88%, 39rem);
+  font-size: 0.96rem;
+  line-height: 1.62;
   color: var(--text);
 }
 
-/* User messages: soft warm stone pill */
+/* User messages: soft warm stone pill with identical symmetric padding */
 .me .bubble {
   background: var(--user-bg);
   color: var(--text);
   border: 1px solid var(--hair);
   border-radius: 18px;
   box-shadow: none;
-  padding: 10px 15px;
+  padding: 12px 16px;
   max-width: min(82%, 34rem);
   font-size: 0.96rem;
   line-height: 1.55;
@@ -293,11 +339,12 @@ body {
   white-space: pre-wrap;
 }
 
+/* Timestamp sits outside the bubble so bubble top/bottom padding is always equal */
 .meta {
   display: block;
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   color: var(--faint);
-  margin-top: 5px;
+  padding-inline: 6px;
   line-height: 1.3;
   opacity: 0;
   transition: opacity 0.15s ease;
@@ -568,14 +615,15 @@ body {
   border: 0;
   background: none;
   color: var(--text);
-  font: 400 0.96rem/1.5 var(--sans);
+  font: 400 0.96rem/22px var(--sans);
   resize: none;
   outline: none;
-  min-height: 24px;
-  height: 24px;
+  min-height: 34px;
+  height: 34px;
   max-height: 180px;
-  padding: 5px 4px;
+  padding: 6px 4px;
   margin: 0;
+  overflow-y: hidden;
 }
 
 .compose textarea::placeholder {
@@ -656,13 +704,12 @@ body {
   overflow: auto;
 }
 
-/* Minimal slide-over Tasks drawer */
+/* Expandable floating Tasks card widget */
 .drawer-backdrop {
   position: fixed;
   inset: 0;
   z-index: 20;
-  background: rgba(15, 14, 12, 0.32);
-  backdrop-filter: blur(2px);
+  background: rgba(15, 14, 12, 0.14);
 }
 
 .drawer-backdrop[hidden],
@@ -671,19 +718,27 @@ body {
 }
 
 .drawer {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 21;
-  width: min(440px, 100vw);
+  width: min(390px, calc(100vw - 36px));
+  max-height: min(76dvh, 660px);
+  min-height: 260px;
   background: var(--surface);
-  border-left: 1px solid var(--hair);
-  box-shadow: var(--shadow);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: 0 20px 54px -16px rgba(25, 22, 18, 0.24), 0 4px 12px -4px rgba(25, 22, 18, 0.08);
   display: flex;
   flex-direction: column;
-  padding-top: env(safe-area-inset-top);
-  padding-bottom: env(safe-area-inset-bottom);
+  overflow: hidden;
+  transform-origin: left center;
+  animation: card-expand 0.18s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  .tasks-pill {
+    box-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.3);
+  }
+  .drawer {
+    box-shadow: 0 24px 60px -14px rgba(0, 0, 0, 0.65), 0 4px 14px -4px rgba(0, 0, 0, 0.35);
+  }
 }
 
 .drawer-head {
@@ -1064,6 +1119,27 @@ body {
   word-break: break-word;
 }
 
+@keyframes card-expand {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes pulse-ring {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-brand) 36%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent-brand) 52%, transparent);
+  }
+}
+
 @keyframes pulse-dot {
   0%,
   100% {
@@ -1092,7 +1168,10 @@ body {
     --gap: 14px;
   }
   .column {
-    padding: 20px var(--gap) 24px;
+    padding: calc(68px + env(safe-area-inset-top)) var(--gap) 20px;
+  }
+  .bot .bubble {
+    max-width: 92%;
   }
   .me .bubble {
     max-width: 88%;
@@ -1103,15 +1182,22 @@ body {
   .chat footer {
     padding: 6px 12px calc(12px + env(safe-area-inset-bottom));
   }
+  .tasks-dock {
+    left: max(12px, env(safe-area-inset-left));
+  }
+  .drawer-backdrop {
+    background: rgba(15, 14, 12, 0.32);
+    backdrop-filter: blur(2px);
+  }
   .drawer {
-    width: 100vw;
-    border-left: 0;
+    width: calc(100vw - 24px);
+    max-height: 78dvh;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .status-dot,
-  .pill-dot,
+  .drawer,
+  .task-avatar,
   .task-dot,
   .typing span {
     animation: none;

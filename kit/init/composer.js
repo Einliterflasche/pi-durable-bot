@@ -59,8 +59,10 @@ export function composer(api, stopped, scroll) {
     retry: previous?.body === JSON.stringify(message()) ? previous.id : undefined,
   }));
   function update() {
-    text.style.height = "auto";
-    text.style.height = Math.min(180, Math.max(24, text.scrollHeight)) + "px";
+    text.style.height = "34px";
+    const measured = text.scrollHeight;
+    text.style.height = (measured > 34 ? Math.min(180, measured) : 34) + "px";
+    text.style.overflowY = measured > 180 ? "auto" : "hidden";
     send.disabled = sending || (!text.value.trim() && !queue.size) || [...queue.values()].some((entry) => !entry.id);
   }
 
@@ -157,7 +159,8 @@ export function composer(api, stopped, scroll) {
   if (draft) {
     attach(draft.files);
     if (draft.retry) previous = { id: draft.retry, body: JSON.stringify(message()) };
-    requestAnimationFrame(update);
-  } else update();
+  }
+  update();
+  requestAnimationFrame(update);
   return form;
 }

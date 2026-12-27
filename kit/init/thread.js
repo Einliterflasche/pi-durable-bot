@@ -88,9 +88,9 @@ export function thread(api, log, stopped) {
     const body = h("div.body");
     const meta = h("small.meta", {}, time(line.at));
     const reactions = h("div.reactions");
-    const bubble = h("div.bubble", {}, body, meta);
+    const bubble = h("div.bubble", {}, body);
     const card = h("div.card");
-    const node = h(mine ? "article.me" : "article.bot", { "aria-label": mine ? W.you : facts.name }, bubble, reactions, card);
+    const node = h(mine ? "article.me" : "article.bot", { "aria-label": mine ? W.you : facts.name }, bubble, meta, reactions, card);
     if (mine) body.textContent = line.text || "";
     else body.append(markdown(line.text || ""));
     for (const file of line.files || []) body.append(h("span.attached", {}, icon("attach"), file.name));

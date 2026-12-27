@@ -1,8 +1,9 @@
 import { follow, requests } from "./api.js";
 import { composer } from "./composer.js";
+import { mount } from "./creature.js";
 import { markdown } from "./markdown.js";
 import { thread } from "./thread.js";
-import { W, alertBox, app, button, ended, end, facts, fill, h, heading, icon, plain, reason, say, show, spinner, time } from "./ui.js";
+import { W, alertBox, app, button, ended, end, facts, fill, h, icon, plain, reason, say, show, spinner, time } from "./ui.js";
 
 const api = requests();
 const { signal } = api;
@@ -92,45 +93,37 @@ function activityLine(task) {
   return isWorking(task) ? "Running…" : "";
 }
 
+function taskIconName(task) {
+  const calls = task.activity?.calls;
+  const last = calls?.length ? calls[calls.length - 1] : null;
+  const tool = (last?.inner?.tool || last?.tool || "").toLowerCase();
+  if (tool.includes("bash") || tool.includes("exec") || tool.includes("shell") || tool.includes("codemode")) return "terminal";
+  if (tool.includes("public") || tool.includes("web") || tool.includes("search") || tool.includes("fetch") || tool.includes("mcp")) return "globe";
+  if (tool.includes("read") || tool.includes("write") || tool.includes("edit") || tool.includes("file")) return "file";
+  if (task.routine) return "clock";
+  return "spark";
+}
+
 function chat() {
-  const dot = h("span.status-dot", { "data-kind": "loading", title: W.loading });
-  const tasksBadge = h("span.tasks-count", { hidden: true });
+  const tasksStack = h("span.tasks-stack", { hidden: true });
+  const tasksIdleIcon = h("span.tasks-idle-icon", {}, icon("tasks"));
+  const tasksLabel = h("span.tasks-label", {}, "Tasks");
   const tasksBtn = h(
     "button.tasks-pill",
     {
       type: "button",
       "aria-expanded": "false",
+      "aria-label": "Tasks",
       onclick: () => toggleDrawer(),
     },
-    h("span.pill-dot", { hidden: true }),
-    h("span", {}, "Tasks"),
-    tasksBadge,
+    tasksIdleIcon,
+    tasksStack,
+    tasksLabel,
   );
-  const pillDot = tasksBtn.querySelector(".pill-dot");
-
-  const rightControls = [tasksBtn];
-  const doneError = alertBox();
-  if (!permanent) {
-    const done = button(
-      W.done,
-      async () => {
-        done.disabled = true;
-        doneError.replaceChildren();
-        const result = await api.done();
-        if (stopped(result)) return;
-        if (result.ok) return close(true);
-        done.disabled = false;
-        doneError.textContent = reason(result);
-      },
-      "quiet",
-    );
-    rightControls.push(done);
-  }
 
   const info = h("div.info");
   const trouble = alertBox();
-  const identity = h("div.identity", {}, h("div.brand", {}, dot, heading(name)), h("div.header-actions", {}, ...rightControls));
-  const top = h("header", {}, identity, h("div.details", {}, info, trouble, doneError));
+  const alerts = h("div.alerts", {}, info, trouble);
 
   // Quiet while the first history goes in; then new messages are announced.
   const log = h("div.log", { role: "log", "aria-label": title, "aria-relevant": "additions text", "aria-live": "off" });
@@ -146,9 +139,14 @@ function chat() {
   const area = h("div.history", { tabindex: 0 }, h("div.column", {}, blank, log, typing));
   const jump = button(W.newMessages, scroll, "jump-pill");
   jump.hidden = true;
-  const footer = h("footer", {}, jump, composer(api, stopped, scroll));
+  const composeForm = composer(api, stopped, scroll);
+  const footer = h("footer", {}, jump, composeForm);
 
-  // Minimal slide-over Tasks drawer (hidden until clicked).
+  // Cute character perched in the horizontal center at the top of the chat (no top bar).
+  const mascotSlot = h("div.mascot", { "aria-hidden": "true" });
+  const mascotStage = h("div.mascot-stage", {}, mascotSlot);
+
+  // Floating left-centered Tasks button that expands in-place into a card widget.
   const drawerBackdrop = h("div.drawer-backdrop", { hidden: true, onclick: () => closeDrawer() });
   const drawerTitle = h("h2.drawer-title", {}, "Tasks");
   const drawerBack = button(icon("back"), () => showTaskList(), "icon-btn");
@@ -161,9 +159,22 @@ function chat() {
   const drawerHead = h("div.drawer-head", {}, drawerBack, drawerTitle, drawerStop, drawerClose);
   const drawerBody = h("div.drawer-body");
   const drawer = h("aside.drawer", { hidden: true, role: "dialog", "aria-label": "Tasks" }, drawerHead, drawerBody);
+  const tasksDock = h("div.tasks-dock", {}, tasksBtn, drawer);
 
   app.classList.add("chat");
-  show(top, area, footer, drawerBackdrop, drawer);
+  show(mascotStage, alerts, area, footer, drawerBackdrop, tasksDock);
+  const creature = mount(mascotSlot, { input: composeForm.querySelector("textarea"), signal });
+  mascotSlot.addEventListener(
+    "click",
+    () => {
+      creature.flag("powered", false);
+      void mascotSlot.offsetWidth;
+      creature.flag("powered", true);
+      creature.eyes("happy");
+      setTimeout(() => creature.eyes(""), 750);
+    },
+    { signal },
+  );
 
   let drawerOpen = false;
   let selectedTaskId = null;
@@ -176,6 +187,7 @@ function chat() {
   function openDrawer(taskId = null) {
     drawerOpen = true;
     drawerBackdrop.hidden = false;
+    tasksBtn.hidden = true;
     drawer.hidden = false;
     tasksBtn.setAttribute("aria-expanded", "true");
     if (taskId) openTask(taskId);
@@ -188,6 +200,7 @@ function chat() {
     stopDetailPolling();
     drawerBackdrop.hidden = true;
     drawer.hidden = true;
+    tasksBtn.hidden = false;
     tasksBtn.setAttribute("aria-expanded", "false");
   }
 
@@ -411,14 +424,25 @@ function chat() {
   function updateTasks(next) {
     if (!Array.isArray(next)) return;
     tasks = next;
-    const runningCount = tasks.filter(isWorking).length;
-    pillDot.hidden = runningCount === 0;
-    tasksBtn.classList.toggle("active", runningCount > 0);
-    if (runningCount > 0) {
-      tasksBadge.hidden = false;
-      tasksBadge.textContent = String(runningCount);
+    const running = tasks.filter(isWorking);
+    const hasRunning = running.length > 0;
+    tasksBtn.classList.toggle("active", hasRunning);
+    tasksIdleIcon.hidden = hasRunning;
+    tasksStack.hidden = !hasRunning;
+    if (hasRunning) {
+      const shown = running.slice(0, 4);
+      const chips = shown.map((task) => {
+        const tip = `${task.title || task.id}${activityLine(task) ? ` — ${activityLine(task)}` : ""}`;
+        return h("span.task-avatar", { title: tip }, icon(taskIconName(task)));
+      });
+      if (running.length > 4) {
+        chips.push(h("span.task-avatar.more", { title: `${running.length} running tasks` }, `+${running.length - 4}`));
+      }
+      tasksStack.replaceChildren(...chips);
+      tasksLabel.textContent = running.length === 1 ? "1 running" : `${running.length} running`;
     } else {
-      tasksBadge.hidden = true;
+      tasksStack.replaceChildren();
+      tasksLabel.textContent = "Tasks";
     }
     if (drawerOpen) {
       if (selectedTaskId) void fetchTaskDetail(selectedTaskId);
@@ -481,9 +505,8 @@ function chat() {
             : holds?.length
               ? "held"
               : "online";
-    dot.dataset.kind = kind;
-    dot.title = W[kind] || kind;
     typing.hidden = kind !== "working";
+    creature.flag("thinking", kind === "working");
     if (kind === "working" && pinned) scroll();
     say(kind === "working" ? "" : W[kind] || "");
     info.replaceChildren();
@@ -530,8 +553,7 @@ function chat() {
     }
     lastStatus = null;
     typing.hidden = true;
-    dot.dataset.kind = "off";
-    dot.title = W.offline;
+    creature.flag("thinking", false);
     info.replaceChildren();
     const text = facts.quickTunnel && failures > 1 ? W.disconnected + " " + W.tunnelRestart : W.disconnected;
     if (trouble.textContent !== text) trouble.textContent = text;
