@@ -184,6 +184,7 @@ function chat() {
   let detailSeq = 0;
   let lastDetailKey = null;
   let morphTimer = null;
+  let closeTimer = null;
   let skew = 0;
 
   function clearDrawerMorph() {
@@ -242,7 +243,14 @@ function chat() {
   }
 
   function openDrawer(taskId = null) {
+    if (closeTimer !== null) {
+      clearTimeout(closeTimer);
+      closeTimer = null;
+    }
     clearDrawerMorph();
+    drawer.classList.remove("closing");
+    drawerBackdrop.classList.remove("closing");
+    tasksBtn.classList.remove("returning");
     drawerOpen = true;
     drawerBackdrop.hidden = false;
     tasksBtn.hidden = true;
@@ -253,17 +261,35 @@ function chat() {
   }
 
   function closeDrawer() {
+    if (!drawerOpen) return;
     drawerOpen = false;
     selectedTaskId = null;
     detailSeq++;
     stopDetailPolling();
-    clearDrawerMorph();
     drawerBusy.hidden = true;
     drawerBody.classList.remove("loading");
-    drawerBackdrop.hidden = true;
-    drawer.hidden = true;
-    tasksBtn.hidden = false;
     tasksBtn.setAttribute("aria-expanded", "false");
+
+    const finishClose = () => {
+      closeTimer = null;
+      clearDrawerMorph();
+      drawer.classList.remove("closing");
+      drawerBackdrop.classList.remove("closing");
+      drawerBackdrop.hidden = true;
+      drawer.hidden = true;
+      tasksBtn.hidden = false;
+      tasksBtn.classList.remove("returning");
+      void tasksBtn.offsetWidth;
+      tasksBtn.classList.add("returning");
+    };
+
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      finishClose();
+      return;
+    }
+    drawer.classList.add("closing");
+    drawerBackdrop.classList.add("closing");
+    closeTimer = setTimeout(finishClose, 165);
   }
 
   function toggleDrawer() {

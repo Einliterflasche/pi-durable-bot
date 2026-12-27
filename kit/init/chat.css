@@ -170,6 +170,10 @@ body {
   display: none;
 }
 
+.tasks-pill.returning {
+  animation: pill-return 0.16s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
 .tasks-pill:hover {
   background: var(--surface-2);
   transform: translateY(-1px);
@@ -710,6 +714,12 @@ body {
   inset: 0;
   z-index: 20;
   background: rgba(15, 14, 12, 0.14);
+  animation: backdrop-in 0.16s ease-out;
+}
+
+.drawer-backdrop.closing {
+  animation: backdrop-out 0.16s ease-in forwards;
+  pointer-events: none;
 }
 
 .drawer-backdrop[hidden],
@@ -730,6 +740,11 @@ body {
   overflow: hidden;
   transform-origin: left center;
   animation: card-expand 0.18s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+.drawer.closing {
+  animation: card-collapse 0.16s cubic-bezier(0.4, 0, 0.8, 0.6) forwards;
+  pointer-events: none;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -1153,6 +1168,46 @@ body {
   }
 }
 
+@keyframes card-collapse {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+@keyframes pill-return {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes backdrop-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
 @keyframes pulse-ring {
   0%,
   100% {
@@ -1220,6 +1275,10 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .drawer,
+  .drawer.closing,
+  .drawer-backdrop,
+  .drawer-backdrop.closing,
+  .tasks-pill.returning,
   .task-avatar,
   .task-dot,
   .typing span {
