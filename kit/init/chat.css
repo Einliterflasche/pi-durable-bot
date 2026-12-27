@@ -804,6 +804,23 @@ body {
   cursor: default;
 }
 
+.drawer-busy {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  flex: none;
+}
+
+.drawer-busy[hidden] {
+  display: none;
+}
+
+.drawer-busy .spinner {
+  width: 15px;
+  height: 15px;
+  border-width: 2px;
+}
+
 .drawer-body {
   flex: 1;
   overflow-y: auto;
@@ -811,6 +828,12 @@ body {
   padding: 12px 14px 20px;
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
+  transition: opacity 0.14s ease;
+}
+
+.drawer-body.loading {
+  opacity: 0.45;
+  pointer-events: none;
 }
 
 .drawer-section {

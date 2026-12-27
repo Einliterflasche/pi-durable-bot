@@ -152,11 +152,12 @@ function chat() {
   const drawerBack = button(icon("back"), () => showTaskList(), "icon-btn");
   drawerBack.hidden = true;
   drawerBack.setAttribute("aria-label", "Back to tasks");
+  const drawerBusy = h("span.drawer-busy", { hidden: true }, spinner());
   const drawerStop = button("Stop", () => stopSelectedTask(), "stop-btn");
   drawerStop.hidden = true;
   const drawerClose = button(icon("close"), () => closeDrawer(), "icon-btn");
   drawerClose.setAttribute("aria-label", "Close tasks");
-  const drawerHead = h("div.drawer-head", {}, drawerBack, drawerTitle, drawerStop, drawerClose);
+  const drawerHead = h("div.drawer-head", {}, drawerBack, drawerTitle, drawerBusy, drawerStop, drawerClose);
   const drawerBody = h("div.drawer-body");
   const drawer = h("aside.drawer", { hidden: true, role: "dialog", "aria-label": "Tasks" }, drawerHead, drawerBody);
   const tasksDock = h("div.tasks-dock", {}, tasksBtn, drawer);
@@ -182,22 +183,83 @@ function chat() {
   let detailTimer = null;
   let detailSeq = 0;
   let lastDetailKey = null;
+  let morphTimer = null;
   let skew = 0;
 
+  function clearDrawerMorph() {
+    if (morphTimer !== null) {
+      clearTimeout(morphTimer);
+      morphTimer = null;
+    }
+    drawer.style.transition = "";
+    drawer.style.height = "";
+  }
+
+  function lockDrawerHeight() {
+    if (drawer.hidden) return;
+    if (morphTimer !== null) {
+      clearTimeout(morphTimer);
+      morphTimer = null;
+    }
+    const hNow = drawer.getBoundingClientRect().height;
+    if (hNow > 0) {
+      drawer.style.transition = "";
+      drawer.style.height = `${hNow}px`;
+    }
+  }
+
+  function morphDrawerContent(updateFn) {
+    if (drawer.hidden) {
+      updateFn();
+      return;
+    }
+    if (morphTimer !== null) {
+      clearTimeout(morphTimer);
+      morphTimer = null;
+    }
+    const startH = drawer.getBoundingClientRect().height;
+    updateFn();
+    if (startH <= 0 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      clearDrawerMorph();
+      return;
+    }
+    drawer.style.transition = "none";
+    drawer.style.height = "auto";
+    const targetH = drawer.getBoundingClientRect().height;
+    if (Math.abs(targetH - startH) < 1) {
+      clearDrawerMorph();
+      return;
+    }
+    drawer.style.height = `${startH}px`;
+    void drawer.offsetHeight;
+    drawer.style.transition = "height 220ms cubic-bezier(0.2, 0.85, 0.3, 1)";
+    drawer.style.height = `${targetH}px`;
+    morphTimer = setTimeout(() => {
+      morphTimer = null;
+      drawer.style.transition = "";
+      drawer.style.height = "";
+    }, 240);
+  }
+
   function openDrawer(taskId = null) {
+    clearDrawerMorph();
     drawerOpen = true;
     drawerBackdrop.hidden = false;
     tasksBtn.hidden = true;
     drawer.hidden = false;
     tasksBtn.setAttribute("aria-expanded", "true");
     if (taskId) openTask(taskId);
-    else showTaskList();
+    else showTaskList(false);
   }
 
   function closeDrawer() {
     drawerOpen = false;
     selectedTaskId = null;
+    detailSeq++;
     stopDetailPolling();
+    clearDrawerMorph();
+    drawerBusy.hidden = true;
+    drawerBody.classList.remove("loading");
     drawerBackdrop.hidden = true;
     drawer.hidden = true;
     tasksBtn.hidden = false;
@@ -228,29 +290,35 @@ function chat() {
     }
   }
 
-  function showTaskList() {
+  function showTaskList(animate = true) {
     selectedTaskId = null;
     lastDetailKey = null;
+    detailSeq++;
     stopDetailPolling();
+    drawerBusy.hidden = true;
+    drawerBody.classList.remove("loading");
     drawerBack.hidden = true;
     drawerStop.hidden = true;
     drawerTitle.textContent = "Tasks";
-    renderTaskList();
+    if (animate) morphDrawerContent(renderTaskList);
+    else renderTaskList();
   }
 
   function openTask(id) {
     selectedTaskId = id;
     lastDetailKey = null;
     stopDetailPolling();
+    lockDrawerHeight();
     drawerBack.hidden = false;
-    drawerTitle.textContent = "Task";
-    drawerBody.replaceChildren(h("div.drawer-loading", {}, spinner(), "Loading…"));
-    void fetchTaskDetail(id);
+    drawerStop.hidden = true;
+    drawerBusy.hidden = false;
+    drawerBody.classList.add("loading");
+    void fetchTaskDetail(id, true);
     detailTimer = setInterval(() => {
       if (!drawerOpen || selectedTaskId !== id) return stopDetailPolling();
       const summary = tasks.find((t) => t.id === id);
       if (summary && !isWorking(summary)) return stopDetailPolling();
-      void fetchTaskDetail(id);
+      void fetchTaskDetail(id, false);
     }, 1500);
   }
 
@@ -263,21 +331,32 @@ function chat() {
     if (stopped(result)) return;
     drawerStop.disabled = false;
     drawerStop.textContent = "Stop";
-    if (selectedTaskId === id) void fetchTaskDetail(id);
+    if (selectedTaskId === id) void fetchTaskDetail(id, false);
   }
 
-  async function fetchTaskDetail(id) {
+  async function fetchTaskDetail(id, initial = false) {
     const seq = ++detailSeq;
     const result = await api.task(id);
     if (stopped(result) || seq !== detailSeq || !drawerOpen || selectedTaskId !== id) return;
+    drawerBusy.hidden = true;
+    drawerBody.classList.remove("loading");
     if (!result.ok) {
-      drawerBody.replaceChildren(h("p.drawer-empty", {}, reason(result, "Could not load task.")));
+      morphDrawerContent(() => {
+        drawerBody.replaceChildren(h("p.drawer-empty", {}, reason(result, "Could not load task.")));
+      });
       return;
     }
     const key = JSON.stringify({ task: result.task, steps: result.steps });
-    if (key === lastDetailKey) return;
+    if (key === lastDetailKey) {
+      if (initial) clearDrawerMorph();
+      return;
+    }
     lastDetailKey = key;
-    renderTaskDetail(result.task, result.steps || []);
+    if (initial) {
+      morphDrawerContent(() => renderTaskDetail(result.task, result.steps || []));
+    } else {
+      renderTaskDetail(result.task, result.steps || []);
+    }
   }
 
   function renderTaskList() {
@@ -445,8 +524,8 @@ function chat() {
       tasksLabel.textContent = "Tasks";
     }
     if (drawerOpen) {
-      if (selectedTaskId) void fetchTaskDetail(selectedTaskId);
-      else renderTaskList();
+      if (selectedTaskId && drawerBusy.hidden) void fetchTaskDetail(selectedTaskId, false);
+      else if (!selectedTaskId) renderTaskList();
     }
   }
 
