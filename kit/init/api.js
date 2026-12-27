@@ -108,6 +108,8 @@ export function requests(prefix = "") {
     send: (id, text, files) => call("send", { id, text, files }),
     upload: (file, key) => call("upload", file, key),
     secret: (message, values) => call("secret", { message, values }, "secret:" + message),
+    task: (id) => call("task/" + encodeURIComponent(id), undefined, "task:" + id),
+    stopTask: (id) => call("task/" + encodeURIComponent(id) + "/stop", {}, "stopTask:" + id),
     done: () => call("done", {}),
   };
 }

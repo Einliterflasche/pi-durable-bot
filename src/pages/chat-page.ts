@@ -3,8 +3,8 @@ import { endedPage, escape, fill, type PageOptions, shell } from "./setup-page.t
 import { CHAT_LIMITS } from "./chat.ts";
 import { SETUP_WORDS } from "./setup-words.ts";
 
-export function renderChatPage(options: PageOptions & { name: string; mine?: boolean }): string {
-  const { name, mine } = options;
+export function renderChatPage(options: PageOptions & { name: string; mine?: boolean; permanent?: boolean }): string {
+  const { name, mine, permanent } = options;
   const w = SETUP_WORDS[options.lang];
   const title = fill(w.chat, { name });
   const start = `<section class="scene center">
@@ -17,7 +17,7 @@ export function renderChatPage(options: PageOptions & { name: string; mine?: boo
     <div role="alert"></div>
     <button class="btn primary" id="go">${w.start}</button>
   </section>`;
-  return shell(options, title, mine ? "" : start, "init/chat", { name, mine, limits: CHAT_LIMITS });
+  return shell(options, title, mine ? "" : start, "init/chat", { name, mine, permanent, limits: CHAT_LIMITS });
 }
 
 export function renderChatEnded(state: string, lang: Language, local = false): string {

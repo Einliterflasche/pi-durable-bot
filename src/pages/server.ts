@@ -518,7 +518,7 @@ export class PageRequests {
         if (view.handoff || (view.state === "started" && !view.mine)) return html(response, 403, renderChatEnded("elsewhere", lang, view.local));
         if (stopped && !view.mine) return html(response, 503, renderNotRunning(name, lang));
         const quickTunnel = !view.local && !view.lan && this.#host.quickTunnel();
-        return html(response, 200, renderChatPage({ name, lang, mine: view.mine, local: view.local, lan: view.lan, quickTunnel }));
+        return html(response, 200, renderChatPage({ name, lang, mine: view.mine, permanent: trusted, local: view.local, lan: view.lan, quickTunnel }));
       }
       return html(response, 410, renderChatEnded(view.state, lang, view.local));
     }
@@ -534,9 +534,25 @@ export class PageRequests {
       if (response.destroyed) return;
       return state.ok ? json(response, 200, state) : fail(state);
     }
+    const taskDetail = /^\/task\/([A-Za-z0-9_-]{1,64})$/.exec(rest);
+    if (taskDetail) {
+      if (method !== "GET") return text(response, 405, "Use GET.");
+      if (!bot) return fail({ status: 503, code: "not-running", error: `${name} is not running now.` });
+      const result = await bot.chat.task(token, secret, taskDetail[1]!);
+      return result.ok ? json(response, 200, result) : fail(result);
+    }
+    const taskStop = /^\/task\/([A-Za-z0-9_-]{1,64})\/stop$/.exec(rest);
+    if (taskStop) {
+      if (method !== "POST") return text(response, 405, "Use POST.");
+      if (!this.#scopeOrigin(request, scope)) return drained(request, () => json(response, 403, originError(lang), true));
+      if (!bot) return drained(request, () => fail({ status: 503, code: "not-running", error: `${name} is not running now.` }, true));
+      const result = await bot.chat.stopTask(token, secret, taskStop[1]!);
+      return result.ok ? json(response, 200, result) : fail(result);
+    }
     if (!["/start", "/send", "/upload", "/secret", "/done"].includes(rest)) return text(response, 404, "Not found.");
     if (method !== "POST") return text(response, 405, "Use POST.");
     if (!this.#scopeOrigin(request, scope)) return drained(request, () => json(response, 403, originError(lang), true));
+    if (rest === "/done" && ssoMatch) return drained(request, () => fail({ status: 403, code: "invalid", error: "Permanent chat cannot be closed." }, true));
     if (!bot) return drained(request, () => fail({ status: 503, code: "not-running", error: `${name} is not running now; nothing was sent.` }, true));
     const renewChatCookie = (value: string | undefined) => {
       if (value) response.setHeader("set-cookie", linkCookie(request, CHAT_COOKIE, value, 7 * 86_400));

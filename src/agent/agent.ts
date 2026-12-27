@@ -245,6 +245,47 @@ const RESERVE_TOKENS = 32_768;
 const PI_ESTIMATE_UNDERCOUNT = 2;
 const MAX_WINDOW_SHARE = 0.15;
 
+export type TaskStep =
+  | { kind: "brief"; at: number; text: string }
+  | { kind: "note"; at: number; text: string }
+  | { kind: "tool"; at: number; id: string; tool: string; command?: string; output?: string; error?: boolean };
+
+export interface TaskDetail {
+  task: ChildInfo;
+  steps: TaskStep[];
+}
+
+const TRACE_BRIEF_MAX = 8_000;
+const TRACE_NOTE_MAX = 16_000;
+const TRACE_CMD_MAX = 320;
+const TRACE_OUTPUT_MAX = 4_000;
+
+function clipTrace(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = Math.floor(max * 0.65);
+  const tail = max - head - 24;
+  return `${text.slice(0, head)}\n… (${text.length - head - tail} chars omitted) …\n${text.slice(-tail)}`;
+}
+
+function summarizeToolArgs(args: unknown): string | undefined {
+  if (!args || typeof args !== "object") return undefined;
+  const obj = args as Record<string, unknown>;
+  const direct =
+    typeof obj.command === "string"
+      ? obj.command
+      : typeof obj.code === "string"
+        ? obj.code
+        : typeof obj.task === "string"
+          ? obj.task
+          : typeof obj.path === "string"
+            ? obj.path
+            : undefined;
+  const raw = direct ?? JSON.stringify(obj);
+  const line = raw.replace(/\s+/g, " ").trim();
+  if (!line || line === "{}") return undefined;
+  return line.length <= TRACE_CMD_MAX ? line : `${line.slice(0, TRACE_CMD_MAX - 1)}…`;
+}
+
 export class Agent {
   readonly #options: AgentOptions;
   readonly #harness: Harness;
@@ -948,6 +989,65 @@ export class Agent {
         return activity === undefined ? child : { ...child, activity };
       }),
     );
+  }
+
+  async childTrace(id: string): Promise<TaskDetail | undefined> {
+    const base = this.#children.find((each) => each.id === id);
+    if (!base) return undefined;
+    const convId = Number(base.conversationId) as ConversationId;
+    const activity = base.since !== undefined && base.stoppedAt === undefined ? await this.#activity(convId) : undefined;
+    const task: ChildInfo = activity === undefined ? base : { ...base, activity };
+    const mask = (text: string) => this.#options.secrets.mask(text);
+    const steps: TaskStep[] = [];
+    const toolsById = new Map<string, Extract<TaskStep, { kind: "tool" }>>();
+    try {
+      const conv = await this.#harness.conversation(convId, context);
+      const messages: readonly Message[] = conv ? (await conv.context(context)).messages : [];
+      for (const message of messages) {
+        if (message.role === "user") {
+          const raw =
+            typeof message.content === "string"
+              ? message.content
+              : message.content
+                  .filter((part): part is TextContent => part.type === "text")
+                  .map((part) => part.text)
+                  .join("\n");
+          const trimmed = raw.trim();
+          if (trimmed) steps.push({ kind: "brief", at: message.timestamp, text: clipTrace(mask(trimmed), TRACE_BRIEF_MAX) });
+        } else if (message.role === "assistant") {
+          for (const part of message.content) {
+            if (part.type === "text" && part.text.trim()) {
+              steps.push({ kind: "note", at: message.timestamp, text: clipTrace(mask(part.text.trim()), TRACE_NOTE_MAX) });
+            } else if (part.type === "toolCall") {
+              const rawCmd = summarizeToolArgs(part.arguments);
+              const cmd = rawCmd ? mask(rawCmd) : undefined;
+              const step: Extract<TaskStep, { kind: "tool" }> = {
+                kind: "tool",
+                at: message.timestamp,
+                id: part.id,
+                tool: part.name,
+                ...(cmd ? { command: cmd } : {}),
+              };
+              steps.push(step);
+              toolsById.set(part.id, step);
+            }
+          }
+        } else if (message.role === "toolResult") {
+          const step = toolsById.get(message.toolCallId);
+          if (!step) continue;
+          const raw = message.content
+            .filter((part): part is TextContent => part.type === "text")
+            .map((part) => part.text)
+            .join("\n")
+            .trim();
+          if (raw) step.output = clipTrace(mask(raw), TRACE_OUTPUT_MAX);
+          if (message.isError) step.error = true;
+        }
+      }
+    } catch (error) {
+      this.#options.log("could not read a child's trace", { id, error: String(error) });
+    }
+    return { task, steps };
   }
 
   async #activity(conversation: ConversationId): Promise<ChildActivity | undefined> {

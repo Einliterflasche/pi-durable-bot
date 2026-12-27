@@ -1,20 +1,18 @@
 import { follow, requests } from "./api.js";
-import { mount } from "./creature.js";
-import { languageMenu } from "./language.js";
 import { composer } from "./composer.js";
+import { markdown } from "./markdown.js";
 import { thread } from "./thread.js";
-import { W, alertBox, app, button, ended, end, facts, fill, h, heading, icon, plain, reason, reduced, say, show, time } from "./ui.js";
+import { W, alertBox, app, button, ended, end, facts, fill, h, heading, icon, plain, reason, say, show, spinner, time } from "./ui.js";
 
-const language = languageMenu();
 const api = requests();
 const { signal } = api;
 const title = document.title;
 const name = facts.name;
+const permanent = !!facts.permanent;
 
 function close(done = false, elsewhere = false) {
   api.dispose();
   document.title = title;
-  app.before(language);
   app.classList.remove("chat");
   app.removeAttribute("style");
   if (elsewhere) end(W.elsewhere, W.otherBrowser);
@@ -24,86 +22,407 @@ function close(done = false, elsewhere = false) {
 function stopped(result) {
   if (!result || signal.aborted) return true;
   if (result.code === "elsewhere") close(false, true);
-  // A poll may hear of Done before Done's own answer comes.
   else if (ended(result)) close(result.code === "done");
   else return false;
   return true;
 }
 
 function start() {
-  app.before(language);
   const go = app.querySelector("#go");
   const issue = app.querySelector("[role=alert]");
-  const actor = mount(app.querySelector(".welcome"), { pose: "logo", still: true });
-  app.querySelector("h1").focus();
+  app.querySelector("h1")?.focus();
   go.append(icon("arrow"));
   go.onclick = async () => {
     go.disabled = true;
     issue.replaceChildren();
     const result = await api.start();
     if (stopped(result)) return;
-    if (result.ok) {
-      actor.dispose();
-      chat();
-    } else {
+    if (result.ok) chat();
+    else {
       go.disabled = false;
       issue.textContent = reason(result);
     }
   };
 }
 
+const isWorking = (task) => task.since != null && task.stoppedAt == null;
+
+function taskStatus(task) {
+  if (isWorking(task)) return "running";
+  if (task.failed) return "failed";
+  if (task.stoppedAt != null) return "stopped";
+  return "done";
+}
+
+function shortModel(model) {
+  if (!model) return "";
+  const id = model.includes("/") ? model.split("/").slice(1).join("/") : model;
+  return id.replace(/\s+E2E$/i, "");
+}
+
+function formatDuration(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  const hr = Math.floor(m / 60);
+  return `${hr}h ${m % 60}m`;
+}
+
+function formatAgo(at, now) {
+  const diff = Math.max(0, now - at);
+  if (diff < 60_000) return "just now";
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
+  return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function activityLine(task) {
+  const act = task.activity;
+  if (!act) return isWorking(task) ? "Running…" : "";
+  if (act.calls?.length) {
+    const c = act.calls[act.calls.length - 1];
+    const target = c.inner || c;
+    const head = target.command ? `${target.tool}: ${target.command}` : target.tool;
+    return target.output?.line ? `${head} — ${target.output.line}` : head;
+  }
+  if (act.compacting) return "Compacting context…";
+  if (act.model?.retry) return `Retrying… (${plain(act.model.retry.error, "error")})`;
+  if (act.model) return "Thinking…";
+  return isWorking(task) ? "Running…" : "";
+}
+
 function chat() {
-  const avatar = h("div.avatar");
-  const state = h("span.state");
+  const dot = h("span.status-dot", { "data-kind": "loading", title: W.loading });
+  const tasksBadge = h("span.tasks-count", { hidden: true });
+  const tasksBtn = h(
+    "button.tasks-pill",
+    {
+      type: "button",
+      "aria-expanded": "false",
+      onclick: () => toggleDrawer(),
+    },
+    h("span.pill-dot", { hidden: true }),
+    h("span", {}, "Tasks"),
+    tasksBadge,
+  );
+  const pillDot = tasksBtn.querySelector(".pill-dot");
+
+  const rightControls = [tasksBtn];
+  const doneError = alertBox();
+  if (!permanent) {
+    const done = button(
+      W.done,
+      async () => {
+        done.disabled = true;
+        doneError.replaceChildren();
+        const result = await api.done();
+        if (stopped(result)) return;
+        if (result.ok) return close(true);
+        done.disabled = false;
+        doneError.textContent = reason(result);
+      },
+      "quiet",
+    );
+    rightControls.push(done);
+  }
+
   const info = h("div.info");
   const trouble = alertBox();
-  const doneError = alertBox();
-  const done = button(
-    W.done,
-    async () => {
-      done.disabled = true;
-      doneError.replaceChildren();
-      const result = await api.done();
-      if (stopped(result)) return;
-      if (result.ok) return close(true);
-      done.disabled = false;
-      doneError.textContent = reason(result);
-    },
-    "btn",
-  );
-  const identity = h("div.identity", {}, avatar, h("div.grow", {}, heading(name), state), language, done);
+  const identity = h("div.identity", {}, h("div.brand", {}, dot, heading(name)), h("div.header-actions", {}, ...rightControls));
   const top = h("header", {}, identity, h("div.details", {}, info, trouble, doneError));
+
   // Quiet while the first history goes in; then new messages are announced.
   const log = h("div.log", { role: "log", "aria-label": title, "aria-relevant": "additions text", "aria-live": "off" });
   const sync = thread(api, log, stopped);
-  const small = h("div.mini");
-  const working = h("div.working", { hidden: true }, small, fill(W.workingLine, { name }));
+  const typing = h(
+    "div.typing",
+    { hidden: true, "aria-label": "Responding" },
+    h("span"),
+    h("span"),
+    h("span"),
+  );
   const blank = h("p.blank", {}, fill(W.emptyThread, { name }));
-  const area = h("div.history", { tabindex: 0 }, h("div.column", {}, blank, log, working));
-  const jump = button(W.newMessages, scroll, "btn");
+  const area = h("div.history", { tabindex: 0 }, h("div.column", {}, blank, log, typing));
+  const jump = button(W.newMessages, scroll, "jump-pill");
   jump.hidden = true;
   const footer = h("footer", {}, jump, composer(api, stopped, scroll));
+
+  // Minimal slide-over Tasks drawer (hidden until clicked).
+  const drawerBackdrop = h("div.drawer-backdrop", { hidden: true, onclick: () => closeDrawer() });
+  const drawerTitle = h("h2.drawer-title", {}, "Tasks");
+  const drawerBack = button(icon("back"), () => showTaskList(), "icon-btn");
+  drawerBack.hidden = true;
+  drawerBack.setAttribute("aria-label", "Back to tasks");
+  const drawerStop = button("Stop", () => stopSelectedTask(), "stop-btn");
+  drawerStop.hidden = true;
+  const drawerClose = button(icon("close"), () => closeDrawer(), "icon-btn");
+  drawerClose.setAttribute("aria-label", "Close tasks");
+  const drawerHead = h("div.drawer-head", {}, drawerBack, drawerTitle, drawerStop, drawerClose);
+  const drawerBody = h("div.drawer-body");
+  const drawer = h("aside.drawer", { hidden: true, role: "dialog", "aria-label": "Tasks" }, drawerHead, drawerBody);
+
   app.classList.add("chat");
-  mount(avatar, { pose: "logo", signal, still: true });
-  mount(small, { pose: "thinking", signal, still: true });
-  show(top, area, footer);
-  if (location.hash === "#welcome") {
-    history.replaceState(null, "", "./");
-    if (!reduced.matches) {
-      const rect = avatar.getBoundingClientRect();
-      top.classList.add("arriving");
-      const flight = avatar.animate(
-        [{ transform: `translate(${innerWidth / 2 - rect.x - rect.width / 2}px,${innerHeight / 2 - rect.y - 60}px) scale(2.5)` }, { transform: "none" }],
-        { duration: 460, easing: "cubic-bezier(.2,.6,.2,1)" },
+  show(top, area, footer, drawerBackdrop, drawer);
+
+  let drawerOpen = false;
+  let selectedTaskId = null;
+  let tasks = [];
+  let detailTimer = null;
+  let detailSeq = 0;
+  let lastDetailKey = null;
+  let skew = 0;
+
+  function openDrawer(taskId = null) {
+    drawerOpen = true;
+    drawerBackdrop.hidden = false;
+    drawer.hidden = false;
+    tasksBtn.setAttribute("aria-expanded", "true");
+    if (taskId) openTask(taskId);
+    else showTaskList();
+  }
+
+  function closeDrawer() {
+    drawerOpen = false;
+    selectedTaskId = null;
+    stopDetailPolling();
+    drawerBackdrop.hidden = true;
+    drawer.hidden = true;
+    tasksBtn.setAttribute("aria-expanded", "false");
+  }
+
+  function toggleDrawer() {
+    if (drawerOpen) closeDrawer();
+    else openDrawer();
+  }
+
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key === "Escape" && drawerOpen && !e.isComposing) {
+        e.preventDefault();
+        if (selectedTaskId) showTaskList();
+        else closeDrawer();
+      }
+    },
+    { signal },
+  );
+
+  function stopDetailPolling() {
+    if (detailTimer !== null) {
+      clearInterval(detailTimer);
+      detailTimer = null;
+    }
+  }
+
+  function showTaskList() {
+    selectedTaskId = null;
+    lastDetailKey = null;
+    stopDetailPolling();
+    drawerBack.hidden = true;
+    drawerStop.hidden = true;
+    drawerTitle.textContent = "Tasks";
+    renderTaskList();
+  }
+
+  function openTask(id) {
+    selectedTaskId = id;
+    lastDetailKey = null;
+    stopDetailPolling();
+    drawerBack.hidden = false;
+    drawerTitle.textContent = "Task";
+    drawerBody.replaceChildren(h("div.drawer-loading", {}, spinner(), "Loading…"));
+    void fetchTaskDetail(id);
+    detailTimer = setInterval(() => {
+      if (!drawerOpen || selectedTaskId !== id) return stopDetailPolling();
+      const summary = tasks.find((t) => t.id === id);
+      if (summary && !isWorking(summary)) return stopDetailPolling();
+      void fetchTaskDetail(id);
+    }, 1500);
+  }
+
+  async function stopSelectedTask() {
+    if (!selectedTaskId) return;
+    const id = selectedTaskId;
+    drawerStop.disabled = true;
+    drawerStop.textContent = "Stopping…";
+    const result = await api.stopTask(id);
+    if (stopped(result)) return;
+    drawerStop.disabled = false;
+    drawerStop.textContent = "Stop";
+    if (selectedTaskId === id) void fetchTaskDetail(id);
+  }
+
+  async function fetchTaskDetail(id) {
+    const seq = ++detailSeq;
+    const result = await api.task(id);
+    if (stopped(result) || seq !== detailSeq || !drawerOpen || selectedTaskId !== id) return;
+    if (!result.ok) {
+      drawerBody.replaceChildren(h("p.drawer-empty", {}, reason(result, "Could not load task.")));
+      return;
+    }
+    const key = JSON.stringify({ task: result.task, steps: result.steps });
+    if (key === lastDetailKey) return;
+    lastDetailKey = key;
+    renderTaskDetail(result.task, result.steps || []);
+  }
+
+  function renderTaskList() {
+    if (!drawerOpen || selectedTaskId !== null) return;
+    const now = Date.now() - skew;
+    const running = tasks.filter(isWorking);
+    const recent = tasks.filter((t) => !isWorking(t));
+    if (running.length === 0 && recent.length === 0) {
+      drawerBody.replaceChildren(h("p.drawer-empty", {}, "No tasks yet."));
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    const makeRow = (task) => {
+      const st = taskStatus(task);
+      const model = shortModel(task.model);
+      const when = isWorking(task)
+        ? formatDuration(now - (task.since ?? task.startedAt))
+        : task.endedAt
+          ? `${formatDuration(task.endedAt - task.startedAt)} · ${formatAgo(task.endedAt, now)}`
+          : formatAgo(task.startedAt, now);
+      const metaParts = [model, task.routine ? `routine` : "", when].filter(Boolean);
+      const live = isWorking(task) ? activityLine(task) : task.failed ? plain(task.failed, "Failed") : "";
+      return h(
+        "button.task-row",
+        { type: "button", onclick: () => openTask(task.id) },
+        h("span.task-dot", { "data-status": st }),
+        h(
+          "div.task-row-main",
+          {},
+          h("div.task-row-title", {}, task.title || task.id),
+          h("div.task-row-meta", {}, metaParts.join(" · ")),
+          live && h("div.task-row-live", { "data-error": task.failed ? "true" : undefined }, live),
+        ),
+        icon("next"),
       );
-      // The skip listeners go with the flight, whichever ends first.
-      const skipping = new AbortController();
-      flight.onfinish = () => {
-        top.classList.remove("arriving");
-        skipping.abort();
-      };
-      const skip = () => flight.finish();
-      for (const event of ["pointerdown", "keydown"]) window.addEventListener(event, skip, { signal: AbortSignal.any([signal, skipping.signal]), once: true });
+    };
+    if (running.length) {
+      frag.append(h("div.drawer-section", {}, "Running"));
+      for (const task of running) frag.append(makeRow(task));
+    }
+    if (recent.length) {
+      frag.append(h("div.drawer-section", {}, "Recent"));
+      for (const task of recent) frag.append(makeRow(task));
+    }
+    drawerBody.replaceChildren(frag);
+  }
+
+  function renderTaskDetail(task, steps) {
+    const now = Date.now() - skew;
+    const working = isWorking(task);
+    const st = taskStatus(task);
+    drawerTitle.textContent = task.id;
+    drawerStop.hidden = !working;
+    if (!working) stopDetailPolling();
+
+    const model = shortModel(task.model);
+    const dur = working
+      ? formatDuration(now - (task.since ?? task.startedAt))
+      : task.endedAt
+        ? formatDuration(task.endedAt - task.startedAt)
+        : "";
+    const meta = [st, model, task.thinking && task.thinking !== "low" ? task.thinking : "", dur].filter(Boolean).join(" · ");
+
+    const wrap = h("div.task-detail");
+    wrap.append(
+      h(
+        "div.task-detail-head",
+        {},
+        h("div.task-detail-title", {}, task.title || task.id),
+        h("div.task-detail-meta", {}, h("span.task-dot", { "data-status": st }), h("span", {}, meta)),
+      ),
+    );
+
+    if (task.failed) {
+      wrap.append(h("div.task-error", {}, plain(task.failed, "Task failed.")));
+    }
+
+    if (steps.length === 0 && !working) {
+      wrap.append(h("p.drawer-empty", {}, "No recorded steps."));
+    }
+
+    const timeline = h("div.task-timeline");
+    let firstBrief = true;
+    for (const step of steps) {
+      if (step.kind === "brief") {
+        const label = firstBrief ? "Prompt" : "Update";
+        firstBrief = false;
+        const short = step.text.length <= 260;
+        const det = h(
+          "details.task-brief",
+          { open: short ? true : undefined },
+          h("summary", {}, h("span.step-label", {}, label), step.at && h("small", {}, time(step.at))),
+          h("div.step-prose", {}, step.text),
+        );
+        timeline.append(det);
+      } else if (step.kind === "tool") {
+        const det = h(
+          "details.task-tool",
+          { "data-error": step.error ? "true" : undefined },
+          h(
+            "summary",
+            {},
+            h("span.tool-badge", {}, step.tool),
+            step.command && h("span.tool-cmd", {}, step.command),
+            step.error && h("span.tool-err", {}, "error"),
+          ),
+        );
+        if (step.command) det.append(h("pre.tool-pre.tool-in", {}, step.command));
+        if (step.output) det.append(h("pre.tool-pre.tool-out", {}, step.output));
+        else det.append(h("div.tool-empty", {}, working ? "Running…" : "No output."));
+        timeline.append(det);
+      } else if (step.kind === "note") {
+        const body = h("div.body");
+        body.append(markdown(step.text));
+        timeline.append(h("div.task-note", {}, body));
+      }
+    }
+
+    if (working) {
+      const liveText = activityLine(task);
+      const calls = task.activity?.calls || [];
+      const liveCard = h(
+        "div.task-live-card",
+        {},
+        h("span.task-dot", { "data-status": "running" }),
+        h("div.task-live-text", {}, liveText || "Running…"),
+      );
+      if (calls.length) {
+        const last = calls[calls.length - 1];
+        const target = last.inner || last;
+        if (target.output?.line) {
+          liveCard.append(h("pre.tool-pre.tool-out", {}, target.output.line));
+        }
+      }
+      timeline.append(liveCard);
+    }
+
+    wrap.append(timeline);
+    const keepBottom = drawerBody.scrollHeight - drawerBody.clientHeight - drawerBody.scrollTop < 40;
+    drawerBody.replaceChildren(wrap);
+    if (keepBottom && working) drawerBody.scrollTop = drawerBody.scrollHeight;
+  }
+
+  function updateTasks(next) {
+    if (!Array.isArray(next)) return;
+    tasks = next;
+    const runningCount = tasks.filter(isWorking).length;
+    pillDot.hidden = runningCount === 0;
+    tasksBtn.classList.toggle("active", runningCount > 0);
+    if (runningCount > 0) {
+      tasksBadge.hidden = false;
+      tasksBadge.textContent = String(runningCount);
+    } else {
+      tasksBadge.hidden = true;
+    }
+    if (drawerOpen) {
+      if (selectedTaskId) void fetchTaskDetail(selectedTaskId);
+      else renderTaskList();
     }
   }
 
@@ -144,24 +463,13 @@ function chat() {
   );
 
   let current;
-  let since;
-  let last;
-  // This browser's clock less the computer's, so that the bot's work since a time of the computer counts right here.
-  let skew = 0;
-  function tick() {
-    if (since == null) return;
-    const seconds = Math.max(0, Math.floor((Date.now() - since) / 1000));
-    state.textContent = fill(W.working, { n: seconds });
-  }
-  const clock = setInterval(tick, 1000);
-  signal.addEventListener("abort", () => clearInterval(clock));
-
+  let lastStatus;
   function status(value) {
     const key = JSON.stringify(value);
-    if (key === last) return;
-    last = key;
+    if (key === lastStatus) return;
+    lastStatus = key;
     current = value;
-    const { running, busy, children, waiting, holds, lastError, definitionError, notRunning, channels } = value;
+    const { running, busy, waiting, holds, lastError, definitionError, notRunning } = value;
     const kind = !running
       ? "off"
       : waiting
@@ -172,16 +480,12 @@ function chat() {
             ? "stopped"
             : holds?.length
               ? "held"
-              : children
-                ? "helpers"
-                : "online";
-    const helpers = children === 1 ? W.helper : fill(W.helpers, { n: children });
-    state.dataset.kind = kind;
-    since = kind === "working" ? (busy.since != null ? busy.since + skew : (since ?? Date.now())) : null;
-    working.hidden = since === null;
-    if (since !== null) tick();
-    else state.textContent = kind === "helpers" ? helpers : W[kind];
-    say(state.textContent);
+              : "online";
+    dot.dataset.kind = kind;
+    dot.title = W[kind] || kind;
+    typing.hidden = kind !== "working";
+    if (kind === "working" && pinned) scroll();
+    say(kind === "working" ? "" : W[kind] || "");
     info.replaceChildren();
     const banner = (...parts) => info.append(h("p.banner", {}, parts.filter(Boolean).join(" ")));
     if (!running) banner(notRunning && plain(notRunning, W.off), fill(W.queued, facts));
@@ -197,8 +501,6 @@ function chat() {
     } else if (kind === "stopped") banner(plain(lastError.error, W.noAnswer));
     if (running && definitionError) banner(fill(W.brokenDefinition, { name, error: plain(definitionError) }));
     for (const hold of holds || []) banner(W.held, "·", hold.model, "·", plain(hold.why));
-    if (children && kind !== "helpers") info.append(h("small", {}, helpers));
-    if (channels?.length) info.append(h("small", {}, W.channels + " · " + channels.join(", ")));
   }
 
   function receive(data) {
@@ -208,6 +510,7 @@ function chat() {
     if (typeof data.now === "number") skew = Date.now() - data.now;
     trouble.replaceChildren();
     status(data.status);
+    updateTasks(data.tasks || []);
     const count = sync(data.lines, data.open);
     blank.hidden = !!log.childElementCount;
     if (first) log.setAttribute("aria-live", "polite");
@@ -218,24 +521,22 @@ function chat() {
       document.title = `(${unread}) ${title}`;
     }
   }
+
   function offline(result, failures) {
     if (stopped(result)) return false;
-    // The bot stops now; the link lives, and the next answer comes from the stopped bot's own links.
     if (result.code === "not-running") {
       trouble.replaceChildren();
       return status({ running: false });
     }
-    last = null;
-    since = null;
-    working.hidden = true;
-    state.dataset.kind = "off";
-    state.textContent = W.offline;
+    lastStatus = null;
+    typing.hidden = true;
+    dot.dataset.kind = "off";
+    dot.title = W.offline;
     info.replaceChildren();
     const text = facts.quickTunnel && failures > 1 ? W.disconnected + " " + W.tunnelRestart : W.disconnected;
     if (trouble.textContent !== text) trouble.textContent = text;
   }
 
-  state.textContent = W.loading;
   follow(api, undefined, receive, offline);
 }
 

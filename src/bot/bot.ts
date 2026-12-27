@@ -440,6 +440,9 @@ export class Bot implements WakeTarget {
       login: { models: () => env.models, ...piLoginHelpers },
       chat: {
         status: async () => statusFacts(await statusOf.read?.(), current().channels.find((channel) => channel.type === "terminal")?.id),
+        tasks: async () => (bot ? bot.#agent.childrenNow() : []),
+        task: async (taskId) => (bot ? bot.#agent.childTrace(taskId) : undefined),
+        stopTask: async (taskId) => (bot ? bot.#agent.stopChild(taskId, "web") : "Bot is not running."),
         terminal: () => terminalChannel(paths.dir, current().channels)?.dir,
       },
     });

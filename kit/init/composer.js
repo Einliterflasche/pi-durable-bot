@@ -28,7 +28,6 @@ export function composer(api, stopped, scroll) {
     rows: 1,
     placeholder: label,
     "aria-label": label,
-    "aria-describedby": "hint",
     oninput: update,
     onkeydown(e) {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
@@ -50,7 +49,6 @@ export function composer(api, stopped, scroll) {
     files,
     picker,
     h("div.compose", {}, pick, text, send),
-    h("small", { id: "hint" }, W.hint),
   );
   let previous;
   let sending = false;
@@ -62,7 +60,7 @@ export function composer(api, stopped, scroll) {
   }));
   function update() {
     text.style.height = "auto";
-    text.style.height = Math.max(44, text.scrollHeight) + "px";
+    text.style.height = Math.min(180, Math.max(24, text.scrollHeight)) + "px";
     send.disabled = sending || (!text.value.trim() && !queue.size) || [...queue.values()].some((entry) => !entry.id);
   }
 

@@ -1,6 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { TaskDetail } from "../agent/agent.ts";
+import { type ChildInfo, shownChildren } from "../agent/children.ts";
 import { botPaths } from "../bot/definition.ts";
 import { type StatusFacts, statusFacts } from "../bot/status-facts.ts";
 import { type DmLine, TerminalDm } from "../channels/terminal/dm.ts";
@@ -84,6 +86,7 @@ export interface ChatState {
   lines: ChatLine[];
   open: SecretAsk[];
   status: StatusFacts;
+  tasks: ChildInfo[];
   now: number;
   expires: number;
 }
@@ -98,14 +101,27 @@ export interface ChatOptions {
   readonly print: Print;
   readonly clock?: () => number;
   readonly status?: () => Promise<StatusFacts>;
+  readonly tasks?: () => Promise<ChildInfo[]>;
+  readonly task?: (id: string) => Promise<TaskDetail | undefined>;
+  readonly stopTask?: (id: string) => Promise<string>;
   readonly terminal?: () => string | undefined;
 }
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
-const pageCursor = (dm: string, status: StatusFacts) => `${dm}.${hash(JSON.stringify(status)).slice(0, 16)}`;
+const pageCursor = (dm: string, status: StatusFacts, tasks: readonly ChildInfo[]) => `${dm}.${hash(JSON.stringify({ status, tasks })).slice(0, 16)}`;
 const dmCursor = (after: string) => after.slice(0, after.lastIndexOf("."));
 const NOT_RUNNING: StatusFacts = { running: false, channels: [] };
 const NO_TERMINAL = (): Refused => refused(409, "no-terminal", "The bot has no terminal channel now, which this chat is.");
+
+const isTaskWorking = (child: ChildInfo) => child.since !== undefined && child.stoppedAt === undefined;
+function orderedTasks(all: readonly ChildInfo[]): ChildInfo[] {
+  return shownChildren(all, 25).sort((a, b) => {
+    const aw = isTaskWorking(a) ? 0 : 1;
+    const bw = isTaskWorking(b) ? 0 : 1;
+    if (aw !== bw) return aw - bw;
+    return b.startedAt - a.startedAt;
+  });
+}
 
 function pageLine(line: DmLine, secretsDir: string): ChatLine {
   const { files, secret, ...rest } = line;
@@ -231,22 +247,43 @@ export class BotChats {
     return (await this.#options.status?.().catch(() => undefined)) ?? NOT_RUNNING;
   }
 
+  async #tasks(): Promise<ChildInfo[]> {
+    const all = (await this.#options.tasks?.().catch(() => undefined)) ?? [];
+    return orderedTasks(all);
+  }
+
+  async task(token: string, secret: string | undefined, id: string): Promise<Answer<TaskDetail>> {
+    const own = await this.#own(token, secret, false);
+    if ("ok" in own) return own;
+    const detail = await this.#options.task?.(id).catch(() => undefined);
+    if (!detail) return refused(404, "missing", "Task not found.");
+    return { ok: true, ...detail };
+  }
+
+  async stopTask(token: string, secret: string | undefined, id: string): Promise<Answer<{ result: string }>> {
+    const own = await this.#own(token, secret, true);
+    if ("ok" in own) return own;
+    if (!this.#options.stopTask) return refused(404, "missing", "Tasks cannot be stopped here.");
+    const result = await this.#options.stopTask(id);
+    return { ok: true, result };
+  }
+
   async state(token: string, secret: string | undefined, after?: string, signal?: AbortSignal): Promise<Answer<ChatState>> {
     const own = await this.#own(token, secret, false);
     if ("ok" in own) return own;
     let dm = this.#terminal();
     if (!dm) return NO_TERMINAL();
-    let status = await this.#status();
+    let [status, tasks] = await Promise.all([this.#status(), this.#tasks()]);
     if (after !== undefined) {
       const deadline = Date.now() + chatTimes.waitMs;
       const waiters = this.#waiters.get(own.id) ?? new Set();
       this.#waiters.set(own.id, waiters);
       try {
-        while (!this.#stopped && !signal?.aborted && pageCursor(dmCursor(after), status) === after && !dm.changedSince(dmCursor(after)) && Date.now() < deadline) {
+        while (!this.#stopped && !signal?.aborted && pageCursor(dmCursor(after), status, tasks) === after && !dm.changedSince(dmCursor(after)) && Date.now() < deadline) {
           await pause(chatTimes.lookMs, waiters, signal);
           const row = await this.#links.byId(own.id);
           if (!row || this.#links.state(row) !== "started") break;
-          status = await this.#status();
+          [status, tasks] = await Promise.all([this.#status(), this.#tasks()]);
         }
       } finally {
         if (waiters.size === 0) this.#waiters.delete(own.id);
@@ -258,7 +295,7 @@ export class BotChats {
     }
     const read = dmState(dm, after, this.#options.secretsDir);
     const row = (await this.#links.byId(own.id)) ?? own;
-    return { ok: true, cursor: pageCursor(read.cursor, status), lines: read.lines, open: read.open, status, now: this.#clock(), expires: row.expires_at };
+    return { ok: true, cursor: pageCursor(read.cursor, status, tasks), lines: read.lines, open: read.open, status, tasks, now: this.#clock(), expires: row.expires_at };
   }
 
   async send(token: string, secret: string | undefined, input: { id: unknown; text: unknown; files?: unknown }): Promise<Answer<{ message: string }>> {
@@ -433,12 +470,12 @@ export class StoppedChats {
     if (after !== undefined) {
       const deadline = Date.now() + chatTimes.waitMs;
       const waiters = new Set<() => void>();
-      while (!signal?.aborted && pageCursor(dmCursor(after), status) === after && !dm.changedSince(dmCursor(after)) && !this.#links.running(found.bot) && Date.now() < deadline) {
+      while (!signal?.aborted && pageCursor(dmCursor(after), status, []) === after && !dm.changedSince(dmCursor(after)) && !this.#links.running(found.bot) && Date.now() < deadline) {
         await pause(chatTimes.lookMs, waiters, signal);
       }
     }
     const read = dmState(dm, after, this.#secretsDir);
-    return { ok: true, cursor: pageCursor(read.cursor, status), lines: read.lines, open: read.open, status, now: this.#clock(), expires: found.view.expiresAt };
+    return { ok: true, cursor: pageCursor(read.cursor, status, []), lines: read.lines, open: read.open, status, tasks: [], now: this.#clock(), expires: found.view.expiresAt };
   }
 
   #definition(dir: string): { channels?: unknown } {

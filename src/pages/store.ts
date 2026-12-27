@@ -8,6 +8,8 @@ import { CLAIM_LINE, removeClaim, writeSecrets } from "../core/env-file.ts";
 import { addMissingColumns, type Sql } from "../core/sql.ts";
 import type { Print } from "../gateway/config.ts";
 import type { OwnVnc } from "../windows/ultravnc.ts";
+import type { TaskDetail } from "../agent/agent.ts";
+import type { ChildInfo } from "../agent/children.ts";
 import type { StatusFacts } from "../bot/status-facts.ts";
 import { BotChats } from "./chat.ts";
 import { BotDesktop } from "./desktop.ts";
@@ -147,7 +149,13 @@ export interface BotPagesOptions {
     readonly checkScreenSharing?: (port: number, clientPort: number) => Promise<void>;
   };
   readonly login?: Omit<LoginOptions, "sql" | "wakes" | "print" | "clock">;
-  readonly chat?: { readonly status: () => Promise<StatusFacts>; readonly terminal?: () => string | undefined };
+  readonly chat?: {
+    readonly status: () => Promise<StatusFacts>;
+    readonly tasks?: () => Promise<ChildInfo[]>;
+    readonly task?: (id: string) => Promise<TaskDetail | undefined>;
+    readonly stopTask?: (id: string) => Promise<string>;
+    readonly terminal?: () => string | undefined;
+  };
 }
 
 const madeFor = (person: string | null) => person ?? "anyone";
@@ -216,6 +224,9 @@ export class BotPages {
       print: options.print,
       ...(options.clock ? { clock: options.clock } : {}),
       ...(options.chat ? { status: options.chat.status } : {}),
+      ...(options.chat?.tasks ? { tasks: options.chat.tasks } : {}),
+      ...(options.chat?.task ? { task: options.chat.task } : {}),
+      ...(options.chat?.stopTask ? { stopTask: options.chat.stopTask } : {}),
       ...(options.chat?.terminal ? { terminal: options.chat.terminal } : {}),
     });
     return new BotPages(options, desktop, login, chat);
