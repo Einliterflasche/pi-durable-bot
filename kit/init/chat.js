@@ -9,7 +9,6 @@ const api = requests();
 const { signal } = api;
 const title = document.title;
 const name = facts.name;
-const permanent = !!facts.permanent;
 
 function close(done = false, elsewhere = false) {
   api.dispose();
@@ -164,18 +163,44 @@ function chat() {
 
   app.classList.add("chat");
   show(mascotStage, alerts, area, footer, drawerBackdrop, tasksDock);
-  const creature = mount(mascotSlot, { input: composeForm.querySelector("textarea"), signal });
+  const composeInput = composeForm.querySelector("textarea");
+  const creature = mount(mascotSlot, { input: composeInput, signal });
+  // Gentle periodic blinking (creature.js only blinks once on mount).
+  let blinkTimer = null;
+  let blinkOffTimer = null;
+  function scheduleBlink() {
+    if (signal.aborted || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    blinkTimer = setTimeout(() => {
+      creature.flag("blink", true);
+      blinkOffTimer = setTimeout(() => {
+        creature.flag("blink", false);
+        scheduleBlink();
+      }, 130);
+    }, 4200 + Math.random() * 3400);
+  }
+  scheduleBlink();
+  signal.addEventListener("abort", () => {
+    clearTimeout(blinkTimer);
+    clearTimeout(blinkOffTimer);
+  });
+
+  let pokeTimer = null;
   mascotSlot.addEventListener(
     "click",
     () => {
+      if (current?.busy) return;
       creature.flag("powered", false);
       void mascotSlot.offsetWidth;
       creature.flag("powered", true);
       creature.eyes("happy");
-      setTimeout(() => creature.eyes(""), 750);
+      clearTimeout(pokeTimer);
+      pokeTimer = setTimeout(() => {
+        creature.eyes(composeInput?.value ? "shine" : "");
+      }, 750);
     },
     { signal },
   );
+  signal.addEventListener("abort", () => clearTimeout(pokeTimer));
 
   let drawerOpen = false;
   let selectedTaskId = null;
@@ -186,6 +211,7 @@ function chat() {
   let morphTimer = null;
   let closeTimer = null;
   let skew = 0;
+  let openDetailTask = null;
 
   function clearDrawerMorph() {
     if (morphTimer !== null) {
@@ -209,9 +235,10 @@ function chat() {
     }
   }
 
-  function morphDrawerContent(updateFn) {
+  function morphDrawerContent(updateFn, resetScroll = false) {
     if (drawer.hidden) {
       updateFn();
+      if (resetScroll) drawerBody.scrollTop = 0;
       return;
     }
     if (morphTimer !== null) {
@@ -220,6 +247,7 @@ function chat() {
     }
     const startH = drawer.getBoundingClientRect().height;
     updateFn();
+    if (resetScroll) drawerBody.scrollTop = 0;
     if (startH <= 0 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       clearDrawerMorph();
       return;
@@ -239,7 +267,7 @@ function chat() {
       morphTimer = null;
       drawer.style.transition = "";
       drawer.style.height = "";
-    }, 240);
+    }, 235);
   }
 
   function openDrawer(taskId = null) {
@@ -264,6 +292,7 @@ function chat() {
     if (!drawerOpen) return;
     drawerOpen = false;
     selectedTaskId = null;
+    openDetailTask = null;
     detailSeq++;
     stopDetailPolling();
     drawerBusy.hidden = true;
@@ -289,7 +318,7 @@ function chat() {
     }
     drawer.classList.add("closing");
     drawerBackdrop.classList.add("closing");
-    closeTimer = setTimeout(finishClose, 165);
+    closeTimer = setTimeout(finishClose, 180);
   }
 
   function toggleDrawer() {
@@ -318,6 +347,7 @@ function chat() {
 
   function showTaskList(animate = true) {
     selectedTaskId = null;
+    openDetailTask = null;
     lastDetailKey = null;
     detailSeq++;
     stopDetailPolling();
@@ -326,17 +356,22 @@ function chat() {
     drawerBack.hidden = true;
     drawerStop.hidden = true;
     drawerTitle.textContent = "Tasks";
-    if (animate) morphDrawerContent(renderTaskList);
-    else renderTaskList();
+    if (animate) morphDrawerContent(renderTaskList, true);
+    else {
+      renderTaskList();
+      drawerBody.scrollTop = 0;
+    }
   }
 
   function openTask(id) {
     selectedTaskId = id;
+    openDetailTask = null;
     lastDetailKey = null;
     stopDetailPolling();
     lockDrawerHeight();
     drawerBack.hidden = false;
     drawerStop.hidden = true;
+    drawerTitle.textContent = "Task";
     drawerBusy.hidden = false;
     drawerBody.classList.add("loading");
     void fetchTaskDetail(id, true);
@@ -369,7 +404,7 @@ function chat() {
     if (!result.ok) {
       morphDrawerContent(() => {
         drawerBody.replaceChildren(h("p.drawer-empty", {}, reason(result, "Could not load task.")));
-      });
+      }, initial);
       return;
     }
     const key = JSON.stringify({ task: result.task, steps: result.steps });
@@ -379,11 +414,27 @@ function chat() {
     }
     lastDetailKey = key;
     if (initial) {
-      morphDrawerContent(() => renderTaskDetail(result.task, result.steps || []));
+      morphDrawerContent(() => renderTaskDetail(result.task, result.steps || []), true);
     } else {
       renderTaskDetail(result.task, result.steps || []);
     }
   }
+
+  // Keep running task durations fresh while the widget is open (text-only update, no redraw).
+  const durationTick = setInterval(() => {
+    if (!drawerOpen) return;
+    const now = Date.now() - skew;
+    if (selectedTaskId && openDetailTask && isWorking(openDetailTask)) {
+      const el = drawerBody.querySelector(".task-detail-dur");
+      if (el) el.textContent = formatDuration(now - (openDetailTask.since ?? openDetailTask.startedAt));
+    } else if (!selectedTaskId) {
+      for (const el of drawerBody.querySelectorAll("[data-running-since]")) {
+        const since = Number(el.dataset.runningSince);
+        if (Number.isFinite(since)) el.textContent = formatDuration(now - since);
+      }
+    }
+  }, 1000);
+  signal.addEventListener("abort", () => clearInterval(durationTick));
 
   function renderTaskList() {
     if (!drawerOpen || selectedTaskId !== null) return;
@@ -398,13 +449,22 @@ function chat() {
     const makeRow = (task) => {
       const st = taskStatus(task);
       const model = shortModel(task.model);
-      const when = isWorking(task)
-        ? formatDuration(now - (task.since ?? task.startedAt))
-        : task.endedAt
+      const working = isWorking(task);
+      const sinceAt = task.since ?? task.startedAt;
+      const metaNodes = [];
+      if (model) metaNodes.push(model);
+      if (task.routine) metaNodes.push("routine");
+      const metaEl = h("div.task-row-meta");
+      if (metaNodes.length) metaEl.append(metaNodes.join(" · ") + " · ");
+      if (working) {
+        metaEl.append(h("span", { "data-running-since": String(sinceAt) }, formatDuration(now - sinceAt)));
+      } else {
+        const when = task.endedAt
           ? `${formatDuration(task.endedAt - task.startedAt)} · ${formatAgo(task.endedAt, now)}`
           : formatAgo(task.startedAt, now);
-      const metaParts = [model, task.routine ? `routine` : "", when].filter(Boolean);
-      const live = isWorking(task) ? activityLine(task) : task.failed ? plain(task.failed, "Failed") : "";
+        metaEl.append(when);
+      }
+      const live = working ? activityLine(task) : task.failed ? plain(task.failed, "Failed") : "";
       return h(
         "button.task-row",
         { type: "button", onclick: () => openTask(task.id) },
@@ -413,7 +473,7 @@ function chat() {
           "div.task-row-main",
           {},
           h("div.task-row-title", {}, task.title || task.id),
-          h("div.task-row-meta", {}, metaParts.join(" · ")),
+          metaEl,
           live && h("div.task-row-live", { "data-error": task.failed ? "true" : undefined }, live),
         ),
         icon("next"),
@@ -431,10 +491,11 @@ function chat() {
   }
 
   function renderTaskDetail(task, steps) {
+    openDetailTask = task;
     const now = Date.now() - skew;
     const working = isWorking(task);
     const st = taskStatus(task);
-    drawerTitle.textContent = task.id;
+    drawerTitle.textContent = "Task";
     drawerStop.hidden = !working;
     if (!working) stopDetailPolling();
 
@@ -444,7 +505,9 @@ function chat() {
       : task.endedAt
         ? formatDuration(task.endedAt - task.startedAt)
         : "";
-    const meta = [st, model, task.thinking && task.thinking !== "low" ? task.thinking : "", dur].filter(Boolean).join(" · ");
+    const metaBase = [st, model, task.thinking && task.thinking !== "low" ? task.thinking : ""].filter(Boolean).join(" · ");
+    const metaEl = h("div.task-detail-meta", {}, h("span.task-dot", { "data-status": st }), h("span", {}, metaBase));
+    if (dur) metaEl.append(" · ", h("span.task-detail-dur", {}, dur));
 
     const wrap = h("div.task-detail");
     wrap.append(
@@ -452,7 +515,7 @@ function chat() {
         "div.task-detail-head",
         {},
         h("div.task-detail-title", {}, task.title || task.id),
-        h("div.task-detail-meta", {}, h("span.task-dot", { "data-status": st }), h("span", {}, meta)),
+        metaEl,
       ),
     );
 
@@ -507,8 +570,12 @@ function chat() {
       const liveCard = h(
         "div.task-live-card",
         {},
-        h("span.task-dot", { "data-status": "running" }),
-        h("div.task-live-text", {}, liveText || "Running…"),
+        h(
+          "div.task-live-row",
+          {},
+          h("span.task-dot", { "data-status": "running" }),
+          h("div.task-live-text", {}, liveText || "Running…"),
+        ),
       );
       if (calls.length) {
         const last = calls[calls.length - 1];
