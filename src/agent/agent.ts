@@ -997,7 +997,7 @@ export class Agent {
     const convId = Number(base.conversationId) as ConversationId;
     const activity = base.since !== undefined && base.stoppedAt === undefined ? await this.#activity(convId) : undefined;
     const task: ChildInfo = activity === undefined ? base : { ...base, activity };
-    const mask = (text: string) => this.#options.secrets.mask(text);
+    const mask = (text: string) => (this.#options.secrets ? this.#options.secrets.mask(text) : text);
     const steps: TaskStep[] = [];
     const toolsById = new Map<string, Extract<TaskStep, { kind: "tool" }>>();
     try {
